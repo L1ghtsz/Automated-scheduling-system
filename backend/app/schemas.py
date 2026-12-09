@@ -114,7 +114,7 @@ class SystemSettingSchema(BaseModel):
     activity_day: str = "พุธ"
     activity_start_hour: int = 14
     activity_end_hour: int = 16
-    solver_time_limit_sec: int = 60
+    solver_time_limit_sec: int = 300
     weight_building_change: int = 15
     weight_student_gaps: int = 20
     weight_teacher_balance: int = 10
