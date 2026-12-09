@@ -3,6 +3,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional
 from fpdf import FPDF
+from fpdf.enums import MethodReturnValue, XPos, YPos
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -83,10 +84,10 @@ def _draw_grid_page(
     # Header
     pdf.set_font(fn, "B", 14)
     pdf.set_xy(10, 8)
-    pdf.cell(277, 7, title, ln=1)
+    pdf.cell(277, 7, title, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font(fn, "", 10)
     pdf.set_xy(10, 15)
-    pdf.cell(277, 5, subtitle, ln=1)
+    pdf.cell(277, 5, subtitle, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     # Grid geometry (A4 Landscape: 297 x 210 mm)
     left_x = 10.0
@@ -167,14 +168,48 @@ def _draw_grid_page(
             else:
                 text = f"{c_title}\nกลุ่ม: {b.group_id}\nครู: {t_name}"
 
-            pdf.set_font(fn, "", 7.5 if b.duration == 1 else 8.5)
-            pdf.set_xy(bx + 1, ry + 1.5)
-            pdf.multi_cell(bw - 2, 4.2, text, border=0, align="L")
+            box_w = max(8.0, bw - 2.0)
+            box_h = max(8.0, row_h - 2.4)
+            candidate_sizes = [7.5, 6.8, 6.2, 5.6, 5.0] if b.duration == 1 else [8.5, 7.8, 7.0, 6.2, 5.4]
+
+            chosen_size = candidate_sizes[-1]
+            chosen_lh = chosen_size * 0.48
+            chosen_lines: List[str] = []
+
+            for fsize in candidate_sizes:
+                lh = round(fsize * 0.48, 2)
+                pdf.set_font(fn, "", fsize)
+                lines = pdf.multi_cell(
+                    box_w,
+                    lh,
+                    text,
+                    border=0,
+                    align="L",
+                    dry_run=True,
+                    output=MethodReturnValue.LINES,
+                )
+                if len(lines) * lh <= box_h:
+                    chosen_size = fsize
+                    chosen_lh = lh
+                    chosen_lines = lines
+                    break
+                chosen_lines = lines
+
+            max_lines = max(1, int(box_h // chosen_lh))
+            if len(chosen_lines) > max_lines:
+                chosen_lines = chosen_lines[:max_lines]
+                if len(chosen_lines[-1]) > 1:
+                    chosen_lines[-1] = chosen_lines[-1][:-1] + "…"
+
+            pdf.set_font(fn, "", chosen_size)
+            for l_idx, line_txt in enumerate(chosen_lines):
+                pdf.set_xy(bx + 1.0, ry + 1.2 + l_idx * chosen_lh)
+                pdf.cell(box_w, chosen_lh, line_txt, border=0, align="L")
 
     # Footer
     pdf.set_font(fn, "", 8)
     pdf.set_xy(10, 198)
-    pdf.cell(277, 5, "สร้างโดยระบบจัดตารางสอนอัตโนมัติ (ปวช.) | เอกสาร A4 แนวนอน", align="R")
+    pdf.cell(277, 5, "สร้างโดยระบบจัดตารางสอนอัตโนมัติ | เอกสาร A4 แนวนอน", align="R")
 
 
 def export_schedule_pdf(

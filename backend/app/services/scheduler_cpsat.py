@@ -514,7 +514,7 @@ def solve_schedule(
                     model.Add(excess_bld >= sum(bld_used_vars) - 1)
                     penalty_terms.append(setting.weight_building_change * excess_bld)
 
-    # Soft Constraint 8: Minimize student schedule gaps (excluding lunch break) & spread
+    # Soft Constraint 8: Minimize student schedule gaps (excluding lunch break) + Morning-first compaction
     if setting.weight_student_gaps > 0 and daily_hours:
         num_p = len(daily_hours)
         for gid, g_blocks in blocks_by_group.items():
@@ -523,19 +523,42 @@ def solve_schedule(
                 has_class = model.NewBoolVar(f"hascls_{gid}_{d}")
                 model.AddMaxEquality(has_class, [block_day_vars[(b.idx, d)] for b in g_blocks])
 
-                min_p = model.NewIntVar(0, num_p - 1, f"minp_{gid}_{d}")
-                max_p = model.NewIntVar(0, num_p - 1, f"maxp_{gid}_{d}")
-
+                eff_starts = []
+                eff_ends = []
                 for b in g_blocks:
                     dv = block_day_vars[(b.idx, d)]
-                    model.Add(min_p <= block_start_period[b.idx]).OnlyEnforceIf(dv)
-                    model.Add(max_p >= block_end_period[b.idx]).OnlyEnforceIf(dv)
+                    es = model.NewIntVar(0, num_p - 1, f"es_{b.idx}_{d}")
+                    ee = model.NewIntVar(0, num_p - 1, f"ee_{b.idx}_{d}")
+                    model.Add(es == block_start_period[b.idx]).OnlyEnforceIf(dv)
+                    model.Add(es == num_p - 1).OnlyEnforceIf(dv.Not())
+                    model.Add(ee == block_end_period[b.idx]).OnlyEnforceIf(dv)
+                    model.Add(ee == 0).OnlyEnforceIf(dv.Not())
+                    eff_starts.append(es)
+                    eff_ends.append(ee)
 
+                min_p = model.NewIntVar(0, num_p - 1, f"minp_{gid}_{d}")
+                max_p = model.NewIntVar(0, num_p - 1, f"maxp_{gid}_{d}")
+                model.AddMinEquality(min_p, eff_starts)
+                model.AddMaxEquality(max_p, eff_ends)
+
+                # Exact idle gap hours between first and last class of the day (excluding lunch)
                 gap_var = model.NewIntVar(0, num_p, f"gap_{gid}_{d}")
-                # If has_class: gap >= (max_p - min_p + 1) - day_active_hours
-                model.Add(gap_var >= max_p - min_p + 1 - day_active_hours).OnlyEnforceIf(has_class)
+                model.Add(gap_var == max_p - min_p + 1 - day_active_hours).OnlyEnforceIf(has_class)
                 model.Add(gap_var == 0).OnlyEnforceIf(has_class.Not())
-                penalty_terms.append(setting.weight_student_gaps * gap_var)
+
+                # Pull afternoon-only classes into empty morning slots (08:00 start => min_p == 0)
+                morning_delay = model.NewIntVar(0, num_p - 1, f"mdel_{gid}_{d}")
+                model.Add(morning_delay == min_p).OnlyEnforceIf(has_class)
+                model.Add(morning_delay == 0).OnlyEnforceIf(has_class.Not())
+
+                # Compact daily end time earlier when possible
+                day_finish = model.NewIntVar(0, num_p - 1, f"dfin_{gid}_{d}")
+                model.Add(day_finish == max_p).OnlyEnforceIf(has_class)
+                model.Add(day_finish == 0).OnlyEnforceIf(has_class.Not())
+
+                penalty_terms.append((setting.weight_student_gaps * 10) * gap_var)
+                penalty_terms.append((setting.weight_student_gaps * 3) * morning_delay)
+                penalty_terms.append(setting.weight_student_gaps * day_finish)
 
     # Soft Constraint 9: Balance teacher teaching load within each department
     if setting.weight_teacher_balance > 0:

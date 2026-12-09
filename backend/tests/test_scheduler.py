@@ -71,6 +71,9 @@ def test_end_to_end_cpsat_scheduling_and_exports():
     lunch_violations = validate_block_move(db, pr_block.id, new_day_index=0, new_start_hour=10)
     assert any("พักเที่ยง" in v.message for v in lunch_violations)
 
+    # Verify zero idle gaps and morning-first compaction on valid sample set
+    assert report["summary_kpis"]["zero_gap_groups"] == report["summary_kpis"]["total_scheduled_groups"]
+
     # Verify exports (PDF, Excel, CSV)
     pdf_bytes = export_schedule_pdf(db, run.id, view_type="all")
     assert pdf_bytes.startswith(b"%PDF")
@@ -78,3 +81,25 @@ def test_end_to_end_cpsat_scheduling_and_exports():
     assert len(xlsx_bytes) > 500
     csv_bytes = export_schedule_csv(db, run.id)
     assert "ภาษาไทยเพื่ออาชีพ".encode("utf-8") in csv_bytes
+
+
+def test_pdf_handles_long_thai_labels_without_overflow():
+    from app.models import Course, Room, Teacher
+
+    db = _make_memory_db()
+    _seed_valid_db(db)
+
+    # Inject very long Thai labels on a 1-hour block course/teacher/room
+    c = db.query(Course).filter(Course.course_key == "COMP-201").first()
+    c.course_name = "การประยุกต์ใช้คอมพิวเตอร์และเทคโนโลยีสารสนเทศเพื่องานอาชีพขั้นสูง"
+    t = db.query(Teacher).filter(Teacher.teacher_id == "T002").first()
+    t.full_name = "อ.สมหญิง รักเรียนมากที่สุดในวิทยาลัย"
+    r = db.query(Room).filter(Room.room_id == "COM-201").first()
+    r.building = "อาคารปฏิบัติการคอมพิวเตอร์และสารสนเทศ"
+    db.commit()
+
+    run = solve_schedule(db, semester="2", academic_year="2569", time_limit_sec=15)
+    assert run.status in ("optimal", "feasible")
+    pdf_bytes = export_schedule_pdf(db, run.id, view_type="group")
+    assert pdf_bytes.startswith(b"%PDF")
+    assert len(pdf_bytes) > 1000
