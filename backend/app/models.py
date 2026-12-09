@@ -154,7 +154,7 @@ class SystemSetting(Base):
     activity_day = Column(String(32), nullable=False, default="พุธ")
     activity_start_hour = Column(Integer, nullable=False, default=14)
     activity_end_hour = Column(Integer, nullable=False, default=16)
-    solver_time_limit_sec = Column(Integer, nullable=False, default=60)
+    solver_time_limit_sec = Column(Integer, nullable=False, default=300)
     # Soft constraint weights (7-10 + theory-practice adjacency)
     weight_building_change = Column(Integer, nullable=False, default=15)
     weight_student_gaps = Column(Integer, nullable=False, default=20)
