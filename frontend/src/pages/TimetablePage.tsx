@@ -19,6 +19,7 @@ interface ScheduleBlock {
   id: number
   run_id: number
   group_id: string
+  group_label?: string
   course_key: string
   plan_course_code: string
   course_name: string
@@ -96,11 +97,15 @@ export const TimetablePage: React.FC<{ initialRunId: number | null }> = ({ initi
   const targets = React.useMemo(() => {
     const map = new Map<string, string>()
     for (const b of blocks) {
-      if (viewType === 'group') map.set(b.group_id, b.group_id)
-      else if (viewType === 'teacher') map.set(b.teacher_id, `${b.teacher_name} (${b.teacher_id})`)
-      else map.set(b.room_id, `${b.room_name} (${b.room_id})`)
+      if (viewType === 'group') {
+        map.set(b.group_id, b.group_label ? `${b.group_label} (${b.group_id})` : b.group_id)
+      } else if (viewType === 'teacher') {
+        map.set(b.teacher_id, `${b.teacher_name} (${b.teacher_id})`)
+      } else {
+        map.set(b.room_id, `${b.room_name} (${b.room_id})`)
+      }
     }
-    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]))
+    return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1], 'th'))
   }, [blocks, viewType])
 
   useEffect(() => {
@@ -350,7 +355,7 @@ export const TimetablePage: React.FC<{ initialRunId: number | null }> = ({ initi
                   </div>
                   <div className="mt-2 grid grid-cols-1 gap-1 text-xs opacity-90 sm:grid-cols-3">
                     {viewType !== 'teacher' && <div>ครู: {blk.teacher_name}</div>}
-                    {viewType !== 'group' && <div>กลุ่ม: {blk.group_id}</div>}
+                    {viewType !== 'group' && <div>กลุ่ม: {blk.group_label ? `${blk.group_label} (${blk.group_id})` : blk.group_id}</div>}
                     {viewType !== 'room' && (
                       <div>
                         ห้อง: {blk.room_id} ({blk.building})
@@ -427,7 +432,11 @@ export const TimetablePage: React.FC<{ initialRunId: number | null }> = ({ initi
                             </div>
                             <div className="mt-1 space-y-0.5 text-[11px] opacity-90">
                               {viewType !== 'teacher' && <div>ครู: {startingBlock.teacher_name}</div>}
-                              {viewType !== 'group' && <div>กลุ่ม: {startingBlock.group_id}</div>}
+                              {viewType !== 'group' && (
+                                <div>
+                                  กลุ่ม: {startingBlock.group_label ? `${startingBlock.group_label} (${startingBlock.group_id})` : startingBlock.group_id}
+                                </div>
+                              )}
                               {viewType !== 'room' && (
                                 <div>
                                   ห้อง: {startingBlock.room_id} ({startingBlock.building})

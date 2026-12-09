@@ -151,6 +151,7 @@ class ScheduleBlockOut(BaseModel):
     id: int
     run_id: int
     group_id: str
+    group_label: str = ""
     course_key: str
     plan_course_code: str = ""
     course_name: str = ""

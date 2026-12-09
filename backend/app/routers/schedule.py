@@ -12,6 +12,7 @@ from ..models import (
     Room,
     ScheduleBlock,
     ScheduleRun,
+    StudentGroup,
     SystemSetting,
     Teacher,
 )
@@ -40,17 +41,26 @@ def _enrich_blocks(db: Session, blocks: List[ScheduleBlock]) -> List[ScheduleBlo
     courses = {c.course_key: c for c in db.query(Course).all()}
     teachers = {t.teacher_id: t for t in db.query(Teacher).all()}
     rooms = {r.room_id: r for r in db.query(Room).all()}
+    groups = {g.group_id: g for g in db.query(StudentGroup).all()}
 
     out: List[ScheduleBlockOut] = []
     for b in blocks:
         c = courses.get(b.course_key)
         t = teachers.get(b.teacher_id)
         r = rooms.get(b.room_id)
+        g = groups.get(b.group_id)
+        if g:
+            yr = str(g.vocational_year).strip()
+            lvl = yr if ("ปวช" in yr or "ปวส" in yr) else f"ปวช.{yr}"
+            g_label = f"{g.major} {lvl} กลุ่ม {g.group_no}"
+        else:
+            g_label = b.group_id
         out.append(
             ScheduleBlockOut(
                 id=b.id,
                 run_id=b.run_id,
                 group_id=b.group_id,
+                group_label=g_label,
                 course_key=b.course_key,
                 plan_course_code=c.plan_course_code if c else "",
                 course_name=c.course_name if c else b.course_key,
