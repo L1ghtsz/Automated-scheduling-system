@@ -3,8 +3,8 @@ FROM python:3.11-slim
 WORKDIR /app
 
 # Install Thai TrueType fonts (Garuda / Loma) for PDF export on Linux containers
-RUN apt-get install -y --no-install-recommends fonts-thai-tlwg \
-    fonts-tlwg \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-thai-tlwg \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
