@@ -1,12 +1,14 @@
 services:
   - type: web
-    name: vocational-timetable-api
+    name: vocational-timetable
     runtime: docker
-    dockerfilePath: ./backend/Dockerfile
-    dockerContext: ./backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     plan: free
     envVars:
       - key: CORS_ORIGINS
         value: "*"
+      - key: SOLVER_WORKERS
+        value: "2"
       - key: DATABASE_URL
         sync: false

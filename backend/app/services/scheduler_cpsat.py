@@ -602,7 +602,8 @@ def solve_schedule(
     # ------------------------------------------------------------------
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(limit)
-    solver.parameters.num_search_workers = min(8, os.cpu_count() or 4)
+    default_workers = 2 if os.getenv("PORT") else 4
+    solver.parameters.num_search_workers = int(os.getenv("SOLVER_WORKERS", str(default_workers)))
 
     if on_progress:
         on_progress({"phase": "solving", "message": f"กำลังคำนวณตารางด้วย CP-SAT (จำกัดเวลา {limit} วินาที)..."})
