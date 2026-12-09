@@ -14,7 +14,6 @@ import { GroupsPage } from './pages/GroupsPage'
 import { ConstraintsPage } from './pages/ConstraintsPage'
 import { SchedulerPage } from './pages/SchedulerPage'
 import { TimetablePage } from './pages/TimetablePage'
-import { ReportsPage } from './pages/ReportsPage'
 import { SettingsPage } from './pages/SettingsPage'
 
 const AppShell: React.FC = () => {
@@ -41,7 +40,9 @@ const AppShell: React.FC = () => {
         <Topbar title={t(`nav.${activeNav}`)} onOpenMobileMenu={() => setMobileOpen(true)} />
         <main className="flex-1 p-4 lg:p-6">
           <div className="mx-auto max-w-7xl">
-            {activeNav === 'dashboard' && <DashboardPage onNavigate={setActiveNav} />}
+            {activeNav === 'dashboard' && (
+              <DashboardPage onNavigate={setActiveNav} initialRunId={latestRunId} />
+            )}
             {activeNav === 'import' && <ImportPage />}
             {activeNav === 'teachers' && <TeachersPage />}
             {activeNav === 'courses' && <CoursesPlansPage />}
@@ -50,7 +51,6 @@ const AppShell: React.FC = () => {
             {activeNav === 'constraints' && <ConstraintsPage />}
             {activeNav === 'scheduler' && <SchedulerPage onScheduleReady={handleScheduleReady} />}
             {activeNav === 'timetable' && <TimetablePage initialRunId={latestRunId} />}
-            {activeNav === 'reports' && <ReportsPage initialRunId={latestRunId} />}
             {activeNav === 'settings' && <SettingsPage />}
           </div>
         </main>

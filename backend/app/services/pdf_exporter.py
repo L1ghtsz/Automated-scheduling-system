@@ -3,8 +3,13 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional
 from fpdf import FPDF
-from fpdf.enums import MethodReturnValue, XPos, YPos
+from fpdf.enums import XPos, YPos
 from sqlalchemy.orm import Session
+
+try:
+    from pythainlp.tokenize import word_tokenize
+except Exception:
+    word_tokenize = None
 
 from ..config import settings
 from ..models import Course, Room, ScheduleBlock, ScheduleRun, StudentGroup, SystemSetting, Teacher
@@ -17,6 +22,57 @@ CATEGORY_PDF_COLORS = {
     "สมรรถนะวิชาชีพเฉพาะ": (254, 243, 199),
     "กิจกรรมเสริมหลักสูตร": (243, 232, 255),
 }
+
+THAI_LEADING_VOWELS = set("เแโใไ")
+THAI_COMBINING_OR_FOLLOW = set("ัิีึืุู็่้๊๋์ำะาๆฯ")
+
+
+def _tokenize_thai_safe(text: str) -> List[str]:
+    """Tokenize text at Thai word boundaries while never splitting leading vowels or combining marks."""
+    if word_tokenize is not None:
+        raw_tokens = word_tokenize(text, engine="newmm", keep_whitespace=True)
+    else:
+        raw_tokens = text.split(" ")
+
+    merged: List[str] = []
+    for tok in raw_tokens:
+        if not tok:
+            continue
+        if merged:
+            prev = merged[-1]
+            # Never break after a Thai leading vowel (เ แ โ ใ ไ) or before a combining mark/trailing vowel
+            if prev[-1] in THAI_LEADING_VOWELS or tok[0] in THAI_COMBINING_OR_FOLLOW:
+                merged[-1] = prev + tok
+                continue
+            # Keep '(' attached to short prefixes like 'ห้อง:' or keep ')' attached to previous word
+            if tok in (")", ",", "."):
+                merged[-1] = prev + tok
+                continue
+        merged.append(tok)
+    return merged
+
+
+def _wrap_text_thai(pdf: FPDF, text: str, max_w: float) -> List[str]:
+    """Wrap multi-line text onto lines <= max_w using Thai word boundaries."""
+    all_lines: List[str] = []
+    for paragraph in text.split("\n"):
+        if not paragraph:
+            all_lines.append("")
+            continue
+        tokens = _tokenize_thai_safe(paragraph)
+        current = ""
+        for tok in tokens:
+            candidate = current + tok
+            if not current:
+                current = tok
+            elif pdf.get_string_width(candidate) <= max_w:
+                current = candidate
+            else:
+                all_lines.append(current.rstrip())
+                current = tok.lstrip()
+        if current:
+            all_lines.append(current.rstrip())
+    return all_lines
 
 
 def _find_thai_font_paths() -> Dict[str, Optional[Path]]:
@@ -56,7 +112,6 @@ class TimetablePDF(FPDF):
             try:
                 self.set_text_shaping(use_shaping_engine=True)
             except Exception:
-                # Fallback if uharfbuzz shaping engine is unavailable
                 pass
             self.font_family_name = "ThaiFont"
         else:
@@ -81,23 +136,24 @@ def _draw_grid_page(
     pdf.add_page()
     fn = pdf.font_family_name
 
-    # Header
-    pdf.set_font(fn, "B", 14)
-    pdf.set_xy(10, 8)
-    pdf.cell(277, 7, title, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    pdf.set_font(fn, "", 10)
-    pdf.set_xy(10, 15)
-    pdf.cell(277, 5, subtitle, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-
-    # Grid geometry (A4 Landscape: 297 x 210 mm)
-    left_x = 10.0
-    top_y = 23.0
-    day_col_w = 24.0
+    # Grid geometry (A4 Landscape: 297 x 210 mm, wider usable area 285 mm)
+    left_x = 6.0
+    total_w = 285.0
+    top_y = 22.0
+    day_col_w = 19.0
     hours = list(range(start_hour, end_hour))
     num_cols = len(hours)
-    hour_col_w = (277.0 - day_col_w) / max(1, num_cols)
+    hour_col_w = (total_w - day_col_w) / max(1, num_cols)
     header_h = 10.0
-    row_h = (195.0 - top_y - header_h) / max(1, len(days))
+    row_h = (197.0 - top_y - header_h) / max(1, len(days))
+
+    # Header
+    pdf.set_font(fn, "B", 14)
+    pdf.set_xy(left_x, 7)
+    pdf.cell(total_w, 7, title, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font(fn, "", 10)
+    pdf.set_xy(left_x, 14)
+    pdf.cell(total_w, 5, subtitle, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     # Draw table header (Hours)
     pdf.set_fill_color(20, 20, 20)
@@ -169,25 +225,17 @@ def _draw_grid_page(
                 text = f"{c_title}\nกลุ่ม: {b.group_id}\nครู: {t_name}"
 
             box_w = max(8.0, bw - 2.0)
-            box_h = max(8.0, row_h - 2.4)
-            candidate_sizes = [7.5, 6.8, 6.2, 5.6, 5.0] if b.duration == 1 else [8.5, 7.8, 7.0, 6.2, 5.4]
+            box_h = max(8.0, row_h - 2.2)
+            candidate_sizes = [7.5, 6.8, 6.2, 5.6, 5.0] if b.duration == 1 else [8.5, 7.8, 7.2, 6.5, 5.8]
 
             chosen_size = candidate_sizes[-1]
-            chosen_lh = chosen_size * 0.48
+            chosen_lh = chosen_size * 0.46
             chosen_lines: List[str] = []
 
             for fsize in candidate_sizes:
-                lh = round(fsize * 0.48, 2)
+                lh = round(fsize * 0.46, 2)
                 pdf.set_font(fn, "", fsize)
-                lines = pdf.multi_cell(
-                    box_w,
-                    lh,
-                    text,
-                    border=0,
-                    align="L",
-                    dry_run=True,
-                    output=MethodReturnValue.LINES,
-                )
+                lines = _wrap_text_thai(pdf, text, box_w)
                 if len(lines) * lh <= box_h:
                     chosen_size = fsize
                     chosen_lh = lh
@@ -203,13 +251,13 @@ def _draw_grid_page(
 
             pdf.set_font(fn, "", chosen_size)
             for l_idx, line_txt in enumerate(chosen_lines):
-                pdf.set_xy(bx + 1.0, ry + 1.2 + l_idx * chosen_lh)
+                pdf.set_xy(bx + 1.0, ry + 1.1 + l_idx * chosen_lh)
                 pdf.cell(box_w, chosen_lh, line_txt, border=0, align="L")
 
     # Footer
     pdf.set_font(fn, "", 8)
-    pdf.set_xy(10, 198)
-    pdf.cell(277, 5, "สร้างโดยระบบจัดตารางสอนอัตโนมัติ | เอกสาร A4 แนวนอน", align="R")
+    pdf.set_xy(left_x, 199)
+    pdf.cell(total_w, 5, "สร้างโดยระบบจัดตารางสอนอัตโนมัติ | เอกสาร A4 แนวนอน", align="R")
 
 
 def export_schedule_pdf(
@@ -219,7 +267,7 @@ def export_schedule_pdf(
     target_id: Optional[str] = None,
 ) -> bytes:
     """
-    Generate A4 Landscape PDF with embedded Thai fonts.
+    Generate A4 Landscape PDF with embedded Thai fonts and Thai word-boundary wrapping.
     view_type: 'group' | 'teacher' | 'room' | 'all'
     """
     run = db.query(ScheduleRun).filter(ScheduleRun.id == run_id).first()
@@ -243,9 +291,10 @@ def export_schedule_pdf(
             if only_id and gid != only_id:
                 continue
             g = groups[gid]
+            level_lbl = g.vocational_year if ("ปวช" in g.vocational_year or "ปวส" in g.vocational_year) else f"ปวช.{g.vocational_year}"
             _draw_grid_page(
                 pdf,
-                f"ตารางเรียนกลุ่ม {gid} — {g.major} ปวช.{g.vocational_year} (กลุ่ม {g.group_no})",
+                f"ตารางเรียนกลุ่ม {gid} — {g.major} {level_lbl} (กลุ่ม {g.group_no})",
                 f"{term_info} | จำนวนผู้เรียน {g.student_count} คน | แผน: {g.plan_sheet}",
                 by_g.get(gid, []),
                 days,

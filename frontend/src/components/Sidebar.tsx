@@ -1,7 +1,6 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  BarChart3,
   BookOpen,
   Building2,
   Calendar,
@@ -25,7 +24,6 @@ export type NavKey =
   | 'constraints'
   | 'scheduler'
   | 'timetable'
-  | 'reports'
   | 'settings'
 
 interface SidebarProps {
@@ -45,7 +43,6 @@ const NAV_ITEMS: { key: NavKey; icon: React.ComponentType<{ className?: string }
   { key: 'constraints', icon: Sliders },
   { key: 'scheduler', icon: Cpu },
   { key: 'timetable', icon: Calendar },
-  { key: 'reports', icon: BarChart3 },
   { key: 'settings', icon: Settings },
 ]
 

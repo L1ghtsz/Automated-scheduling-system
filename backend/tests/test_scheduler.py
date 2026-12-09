@@ -103,3 +103,21 @@ def test_pdf_handles_long_thai_labels_without_overflow():
     pdf_bytes = export_schedule_pdf(db, run.id, view_type="group")
     assert pdf_bytes.startswith(b"%PDF")
     assert len(pdf_bytes) > 1000
+
+
+def test_thai_word_wrapping_keeps_words_intact():
+    from app.services.pdf_exporter import TimetablePDF, _wrap_text_thai
+
+    pdf = TimetablePDF()
+    pdf.add_page()
+    pdf.set_font(pdf.font_family_name, "", 7.5)
+    lines = _wrap_text_thai(
+        pdf,
+        "20100-1007 งานนิวส์เมติกส์และไฮดรอลิกส์เบื้องต้น\nห้อง: ELE-02 (อาคารปฏิบัติการช่างไฟฟ้า)",
+        26.0,
+    )
+    joined_check = "\n".join(lines)
+    # Leading vowel ไ must never be stranded at end of a line before ฟฟ้า
+    assert "ไ\nฟฟ้า" not in joined_check
+    assert "เทค\nนิค" not in joined_check
+    assert "ไฟฟ้า" in joined_check

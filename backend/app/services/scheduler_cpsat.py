@@ -1,3 +1,4 @@
+import os
 import time
 from collections import defaultdict
 from dataclasses import dataclass
@@ -518,8 +519,13 @@ def solve_schedule(
     if setting.weight_student_gaps > 0 and daily_hours:
         num_p = len(daily_hours)
         for gid, g_blocks in blocks_by_group.items():
+            daily_hour_vars = []
             for d in range(num_days):
                 day_active_hours = sum(b.duration * block_day_vars[(b.idx, d)] for b in g_blocks)
+                dh_var = model.NewIntVar(0, num_p, f"dh_{gid}_{d}")
+                model.Add(dh_var == day_active_hours)
+                daily_hour_vars.append(dh_var)
+
                 has_class = model.NewBoolVar(f"hascls_{gid}_{d}")
                 model.AddMaxEquality(has_class, [block_day_vars[(b.idx, d)] for b in g_blocks])
 
@@ -560,6 +566,16 @@ def solve_schedule(
                 penalty_terms.append((setting.weight_student_gaps * 3) * morning_delay)
                 penalty_terms.append(setting.weight_student_gaps * day_finish)
 
+            # Gentle daily workload balance across the week (avoid e.g. 8-hr day + 3-hr day)
+            if len(daily_hour_vars) > 1:
+                g_dmin = model.NewIntVar(0, num_p, f"gdmin_{gid}")
+                g_dmax = model.NewIntVar(0, num_p, f"gdmax_{gid}")
+                model.AddMinEquality(g_dmin, daily_hour_vars)
+                model.AddMaxEquality(g_dmax, daily_hour_vars)
+                g_spread = model.NewIntVar(0, num_p, f"gdspread_{gid}")
+                model.Add(g_spread == g_dmax - g_dmin)
+                penalty_terms.append(max(1, setting.weight_student_gaps // 2) * g_spread)
+
     # Soft Constraint 9: Balance teacher teaching load within each department
     if setting.weight_teacher_balance > 0:
         teachers_by_dept: Dict[str, List[Teacher]] = defaultdict(list)
@@ -586,7 +602,7 @@ def solve_schedule(
     # ------------------------------------------------------------------
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = float(limit)
-    solver.parameters.num_search_workers = 4
+    solver.parameters.num_search_workers = min(8, os.cpu_count() or 4)
 
     if on_progress:
         on_progress({"phase": "solving", "message": f"กำลังคำนวณตารางด้วย CP-SAT (จำกัดเวลา {limit} วินาที)..."})
