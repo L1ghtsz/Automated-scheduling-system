@@ -44,10 +44,16 @@ def generate_schedule_report(db: Session, run_id: int) -> Dict[str, Any]:
     for u in db.query(TeacherUnavailable).all():
         unavails[u.teacher_id].append(u)
 
-    # 1. Teacher hours (handle merged activity periods cleanly: Wed 14-16 counts once per teacher if merged)
+    # 1. Teacher hours & workload richness (courses, groups, active days)
     teacher_hours: Dict[str, int] = {tid: 0 for tid in teachers}
+    teacher_courses_set: Dict[str, set] = defaultdict(set)
+    teacher_groups_set: Dict[str, set] = defaultdict(set)
+    teacher_days_set: Dict[str, set] = defaultdict(set)
     teacher_act_counted = set()
     for b in blocks:
+        teacher_courses_set[b.teacher_id].add(b.course_key)
+        teacher_groups_set[b.teacher_id].add(b.group_id)
+        teacher_days_set[b.teacher_id].add(b.day_index)
         if b.block_type == "activity" and setting.allow_merge_activity_groups:
             key = (b.teacher_id, b.day_index, b.start_hour)
             if key in teacher_act_counted:
@@ -68,6 +74,9 @@ def generate_schedule_report(db: Session, run_id: int) -> Dict[str, Any]:
                 "assigned_hours": hrs,
                 "max_weekly_hours": t.max_weekly_hours,
                 "utilization_pct": round((hrs / t.max_weekly_hours) * 100, 1) if t.max_weekly_hours > 0 else 0.0,
+                "courses_count": len(teacher_courses_set.get(tid, set())),
+                "groups_count": len(teacher_groups_set.get(tid, set())),
+                "active_days": len(teacher_days_set.get(tid, set())),
             }
         )
 
@@ -99,10 +108,15 @@ def generate_schedule_report(db: Session, run_id: int) -> Dict[str, Any]:
         total_bldg_changes = 0
         total_gaps = 0
         total_hours = 0
+        active_days_count = 0
+        distinct_blds = set()
+        per_day_hours = []
         for d in range(len(days)):
             day_blocks = sorted(blocks_by_group_day[gid].get(d, []), key=lambda x: x.start_hour)
             if not day_blocks:
+                per_day_hours.append({"day": days[d], "hours": 0})
                 continue
+            active_days_count += 1
             # Building switches in chronological order
             prev_bld = None
             min_p = len(daily_hours)
@@ -111,6 +125,8 @@ def generate_schedule_report(db: Session, run_id: int) -> Dict[str, Any]:
             for db_blk in day_blocks:
                 r = rooms.get(db_blk.room_id)
                 bld = r.building if r else ""
+                if bld:
+                    distinct_blds.add(bld)
                 if prev_bld is not None and bld != prev_bld:
                     total_bldg_changes += 1
                 prev_bld = bld
@@ -121,6 +137,7 @@ def generate_schedule_report(db: Session, run_id: int) -> Dict[str, Any]:
                     min_p = min(min_p, p_start)
                     max_p = max(max_p, p_end)
             total_hours += day_h_sum
+            per_day_hours.append({"day": days[d], "hours": day_h_sum})
             if max_p >= min_p:
                 total_gaps += max(0, (max_p - min_p + 1) - day_h_sum)
 
@@ -129,10 +146,14 @@ def generate_schedule_report(db: Session, run_id: int) -> Dict[str, Any]:
                 "group_id": gid,
                 "major": g.major,
                 "vocational_year": g.vocational_year,
+                "plan_sheet": g.plan_sheet,
                 "student_count": g.student_count,
                 "total_hours": total_hours,
+                "active_days": active_days_count,
+                "distinct_buildings": len(distinct_blds),
                 "building_changes": total_bldg_changes,
                 "idle_gaps": total_gaps,
+                "daily_hours": per_day_hours,
             }
         )
 
@@ -214,15 +235,29 @@ def generate_schedule_report(db: Session, run_id: int) -> Dict[str, Any]:
     weekly_slots = len(daily_hours) * len(days)
     cat_hours: Dict[str, int] = defaultdict(int)
     rtype_hours: Dict[str, int] = defaultdict(int)
+    bldg_hours: Dict[str, int] = defaultdict(int)
+    bldg_rooms_count: Dict[str, int] = defaultdict(int)
+    for r in rooms.values():
+        bldg_rooms_count[r.building] += 1
+
+    day_hours_sum: Dict[int, int] = defaultdict(int)
+    day_blocks_count: Dict[int, int] = defaultdict(int)
+    slot_groups: Dict[tuple, set] = defaultdict(set)
+    slot_rooms: Dict[tuple, set] = defaultdict(set)
     room_used_slots: Dict[str, set] = defaultdict(set)
 
     for b in blocks:
         cat_hours[b.category or "อื่นๆ"] += b.duration
+        day_hours_sum[b.day_index] += b.duration
+        day_blocks_count[b.day_index] += 1
         r = rooms.get(b.room_id)
         if r:
             rtype_hours[r.room_type] += b.duration
+            bldg_hours[r.building] += b.duration
         for h in range(b.start_hour, b.start_hour + b.duration):
             room_used_slots[b.room_id].add((b.day_index, h))
+            slot_groups[(b.day_index, h)].add(b.group_id)
+            slot_rooms[(b.day_index, h)].add(b.room_id)
 
     category_breakdown = [
         {"category": cat, "hours": hrs}
@@ -232,6 +267,36 @@ def generate_schedule_report(db: Session, run_id: int) -> Dict[str, Any]:
         {"room_type": rt, "hours": hrs}
         for rt, hrs in sorted(rtype_hours.items(), key=lambda x: -x[1])
     ]
+    building_breakdown = [
+        {"building": bld, "hours": hrs, "room_count": bldg_rooms_count.get(bld, 0)}
+        for bld, hrs in sorted(bldg_hours.items(), key=lambda x: -x[1])
+    ]
+    daily_load_distribution = [
+        {
+            "day_index": d_idx,
+            "day_name": d_name,
+            "total_hours": day_hours_sum.get(d_idx, 0),
+            "block_count": day_blocks_count.get(d_idx, 0),
+        }
+        for d_idx, d_name in enumerate(days)
+    ]
+    hourly_heatmap = {
+        "hours": daily_hours,
+        "days": [
+            {
+                "day_name": d_name,
+                "cells": [
+                    {
+                        "hour": h,
+                        "active_groups": len(slot_groups.get((d_idx, h), set())),
+                        "active_rooms": len(slot_rooms.get((d_idx, h), set())),
+                    }
+                    for h in daily_hours
+                ],
+            }
+            for d_idx, d_name in enumerate(days)
+        ],
+    }
 
     room_utilization = []
     for rid, r in sorted(rooms.items()):
@@ -262,6 +327,7 @@ def generate_schedule_report(db: Session, run_id: int) -> Dict[str, Any]:
         else 0.0
     )
     zero_gap_groups = sum(1 for g in scheduled_groups if g["idle_gaps"] == 0)
+    peak_concurrent_rooms = max((len(v) for v in slot_rooms.values()), default=0)
 
     return {
         "run": {
@@ -275,13 +341,23 @@ def generate_schedule_report(db: Session, run_id: int) -> Dict[str, Any]:
         },
         "summary_kpis": {
             "total_teaching_hours": total_teaching_hours,
+            "total_blocks": len(blocks),
+            "active_teachers": len(active_teachers),
+            "total_teachers": len(teachers),
             "avg_teacher_hours": avg_teacher_hours,
             "avg_room_utilization_pct": avg_room_util,
+            "total_rooms": len(rooms),
+            "peak_concurrent_rooms": peak_concurrent_rooms,
             "zero_gap_groups": zero_gap_groups,
             "total_scheduled_groups": len(scheduled_groups),
+            "total_building_changes": sum(g["building_changes"] for g in scheduled_groups),
+            "total_idle_gaps": sum(g["idle_gaps"] for g in scheduled_groups),
         },
         "category_breakdown": category_breakdown,
         "room_type_breakdown": room_type_breakdown,
+        "building_breakdown": building_breakdown,
+        "daily_load_distribution": daily_load_distribution,
+        "hourly_heatmap": hourly_heatmap,
         "room_utilization": room_utilization,
         "hard_constraints": hard_checks,
         "teacher_workloads": teacher_rows,
